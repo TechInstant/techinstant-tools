@@ -1,7 +1,8 @@
 /**
  * Grading scales for the GPA calculator.
  *
- * Each country lists its "Common" scale first, then any others. A scale says
+ * Each country's widely used scales are listed under "Common"; rarer ones are
+ * marked `uncommon` and only appear when someone picks "All". A scale says
  * how its own average is worked out and how each grade maps onto the US 4.0
  * scale. There is no official conversion between countries: universities and
  * credential evaluators such as WES each keep their own tables, so the US
@@ -33,8 +34,9 @@ export interface ScoreBand {
 interface BaseScale {
   id: string;
   country: string;
-  /** Short name in the picker: "Common", "Polytechnic"… */
   name: string;
+  /** Only listed when someone picks "All" rather than "Common". */
+  uncommon?: boolean;
   /** One line under the picker saying what the scale is. */
   detail: string;
   /** What the scale's own average is called, e.g. "GPA" or "Average mark". */
@@ -142,7 +144,7 @@ export const SCALES: GradingScale[] = [
   {
     id: "bd-4",
     country: "Bangladesh",
-    name: "Common",
+    name: "UGC uniform grading (4.0)",
     detail: "University Grants Commission uniform grading, A+ = 4.0",
     kind: "letter",
     averageLabel: "CGPA",
@@ -165,7 +167,7 @@ export const SCALES: GradingScale[] = [
   {
     id: "cn-standard",
     country: "China",
-    name: "Common",
+    name: "Standard 4.0 method",
     detail: "Marks out of 100, converted with the standard 4.0 method",
     kind: "score",
     averageLabel: "Average mark",
@@ -184,7 +186,8 @@ export const SCALES: GradingScale[] = [
   {
     id: "cn-pku",
     country: "China",
-    name: "Peking University",
+    name: "Peking University 4.0 method",
+    uncommon: true,
     detail: "Marks out of 100, converted with Peking University’s 4.0 bands",
     kind: "score",
     averageLabel: "Average mark",
@@ -208,7 +211,7 @@ export const SCALES: GradingScale[] = [
   {
     id: "de",
     country: "Germany",
-    name: "Common",
+    name: "1.0–5.0 scale",
     detail: "1.0 is the best grade and 4.0 is the lowest pass",
     kind: "letter",
     averageLabel: "Average grade",
@@ -228,7 +231,7 @@ export const SCALES: GradingScale[] = [
   {
     id: "in-10",
     country: "India",
-    name: "Common",
+    name: "10-point letter grades (UGC)",
     detail: "UGC 10-point letter grades, O = 10",
     kind: "letter",
     averageLabel: "CGPA",
@@ -249,7 +252,7 @@ export const SCALES: GradingScale[] = [
   {
     id: "in-pct",
     country: "India",
-    name: "Percentage marks",
+    name: "Percentage marks (divisions)",
     detail: "Marks out of 100, with First and Second Division",
     kind: "score",
     averageLabel: "Average mark",
@@ -273,7 +276,7 @@ export const SCALES: GradingScale[] = [
   {
     id: "ke",
     country: "Kenya",
-    name: "Common",
+    name: "Percentage marks (honours class)",
     detail: "Marks out of 100, with honours class",
     kind: "score",
     averageLabel: "Average mark",
@@ -297,7 +300,7 @@ export const SCALES: GradingScale[] = [
   {
     id: "ng-5",
     country: "Nigeria",
-    name: "Common",
+    name: "Universities (5.0 scale)",
     detail: "Universities, A = 5 points",
     kind: "letter",
     averageLabel: "GPA",
@@ -323,7 +326,7 @@ export const SCALES: GradingScale[] = [
   {
     id: "ng-poly",
     country: "Nigeria",
-    name: "Polytechnic",
+    name: "Polytechnics (4.0 scale)",
     detail: "4.0 scale with AB, BC and CD grades, used for ND and HND",
     kind: "letter",
     averageLabel: "GPA",
@@ -352,7 +355,7 @@ export const SCALES: GradingScale[] = [
   {
     id: "uk",
     country: "United Kingdom",
-    name: "Common",
+    name: "Percentage marks (degree class)",
     detail: "Marks out of 100, with degree class",
     kind: "score",
     averageLabel: "Average mark",
@@ -372,7 +375,7 @@ export const SCALES: GradingScale[] = [
   {
     id: "us",
     country: "United States",
-    name: "Common",
+    name: "A–F with plus and minus",
     detail: "A–F with plus and minus, A = 4.0",
     kind: "letter",
     averageLabel: "GPA",
@@ -381,12 +384,13 @@ export const SCALES: GradingScale[] = [
     usIsNative: true,
     grades: usPlusMinus(4.0),
     classes: US_CLASSES,
-    note: "Mark ranges vary by school. If yours counts an A+ as 4.33, choose that scale instead.",
+    note: "Mark ranges vary by school. If yours counts an A+ as 4.33, choose All and then that scale.",
   },
   {
     id: "us-433",
     country: "United States",
-    name: "A+ = 4.33",
+    name: "A+ counts 4.33",
+    uncommon: true,
     detail: "A–F with plus and minus, where an A+ counts 4.33",
     kind: "letter",
     averageLabel: "GPA",
@@ -400,7 +404,7 @@ export const SCALES: GradingScale[] = [
   {
     id: "us-nopm",
     country: "United States",
-    name: "No plus or minus",
+    name: "A–F without plus or minus",
     detail: "A, B, C, D and F only",
     kind: "letter",
     averageLabel: "GPA",
@@ -419,11 +423,13 @@ export const SCALES: GradingScale[] = [
   },
 ];
 
-export const DEFAULT_SCALE_ID = "ng-5";
-
 export const COUNTRIES = [...new Set(SCALES.map((s) => s.country))];
 
 export const scaleById = (id: string) => SCALES.find((s) => s.id === id) ?? SCALES[0];
+
+/** A country's scales: the common ones, or every one with `all`. */
+export const scalesFor = (country: string, all: boolean) =>
+  SCALES.filter((s) => s.country === country && (all || !s.uncommon));
 
 const NUMERIC = /^\d+(\.\d+)?$/;
 

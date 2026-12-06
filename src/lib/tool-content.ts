@@ -329,13 +329,13 @@ export const TOOL_CONTENT: Record<string, ToolContent> = {
         },
         {
           heading: "Converting to the US 4.0 scale",
-          body: "Choose your country and grading scale, and the result shows both your average on that scale and an approximate US 4.0 equivalent. Each grade is converted course by course and then weighted by units, the same way US universities work out a GPA. Each course shows its US grade, and View all, beside the grading scale, lists every grade on the scale with its US equivalent.",
+          body: "Choose your country and grading scale, and the result shows both your average on that scale and an approximate US 4.0 equivalent. Each grade is converted course by course and then weighted by units, the same way US universities work out a GPA. Each course shows its US grade, and View scale, beside the grading scale, lists every grade on the scale with its US equivalent. Add a term to each course to see a GPA for every term as well as overall.",
         },
       ],
     faq: [
         {
           q: "Which scale should I choose?",
-          a: "Choose the country where you studied. Its Common scale is selected first; pick another if your institution uses one, such as Polytechnic in Nigeria, A+ = 4.33 in the United States, or Peking University in China. Use View all to compare the grades with your transcript. Your student handbook is the final word.",
+          a: "Choose the country where you studied, then the scale your institution uses, such as Universities or Polytechnics in Nigeria. Common lists the scales most institutions use; choose All to see rarer ones, such as A+ counts 4.33 in the United States or the Peking University method in China. Use View scale to compare the grades with your transcript. Your student handbook is the final word.",
         },
         {
           q: "Is the US 4.0 equivalent official?",
