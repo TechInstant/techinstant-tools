@@ -24,6 +24,7 @@ export function Combobox({
   onChange,
   placeholder,
   className,
+  disabled = false,
 }: {
   id?: string;
   value: string;
@@ -31,6 +32,7 @@ export function Combobox({
   onChange: (value: string) => void;
   placeholder: string;
   className?: string;
+  disabled?: boolean;
 }) {
   const listId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -72,6 +74,7 @@ export function Combobox({
         aria-autocomplete="list"
         aria-activedescendant={open && filtered[active] ? `${listId}-${active}` : undefined}
         autoComplete="off"
+        disabled={disabled}
         value={query ?? selected?.label ?? ""}
         placeholder={placeholder}
         onChange={(e) => {
@@ -99,12 +102,14 @@ export function Combobox({
         }}
         className={cn(
           "flex h-11 w-full rounded-lg border border-input bg-card py-2 pl-3 pr-10 text-sm text-foreground",
-          "placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:border-ring"
+          "placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:border-ring",
+          "disabled:cursor-not-allowed disabled:opacity-50"
         )}
       />
       <button
         type="button"
         tabIndex={-1}
+        disabled={disabled}
         aria-label={open ? "Close list" : "Open list"}
         /* mousedown, so the input keeps focus and its blur doesn't close the list first. */
         onMouseDown={(e) => {
@@ -112,7 +117,7 @@ export function Combobox({
           inputRef.current?.focus();
           setOpen((o) => !o);
         }}
-        className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-muted-foreground hover:text-foreground"
+        className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-muted-foreground hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
       >
         <ChevronDown className={cn("h-4 w-4 transition-transform", open && "rotate-180")} />
       </button>

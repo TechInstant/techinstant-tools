@@ -423,8 +423,6 @@ export const SCALES: GradingScale[] = [
   },
 ];
 
-export const DEFAULT_SCALE_ID = "ng-5";
-
 export const COUNTRIES = [...new Set(SCALES.map((s) => s.country))];
 
 export const scaleById = (id: string) => SCALES.find((s) => s.id === id) ?? SCALES[0];

@@ -12,7 +12,6 @@ import { describePdfError } from "@/lib/pdfjs";
 import { isPdf, parseTranscript, readTranscriptLines } from "@/lib/transcript";
 import {
   COUNTRIES,
-  DEFAULT_SCALE_ID,
   averageRange,
   classify,
   isOwnFourPoint,
@@ -205,9 +204,10 @@ const CELL_INPUT =
   "sm:h-11 sm:rounded-none sm:border-0 sm:bg-transparent sm:focus-visible:ring-inset";
 
 export default function GpaCalculator() {
-  const [scaleId, setScaleId] = useState(DEFAULT_SCALE_ID);
-  const scale = scaleById(scaleId);
-  const isScore = scale.kind === "score";
+  /* Nothing is chosen until the person picks a country, as on Scholaro. */
+  const [scaleId, setScaleId] = useState<string | null>(null);
+  const scale = scaleId ? scaleById(scaleId) : null;
+  const isScore = scale?.kind === "score";
   const [showAllScales, setShowAllScales] = useState(false);
   const [convert, setConvert] = useState<"us" | "none">("us");
 
@@ -233,9 +233,9 @@ export default function GpaCalculator() {
   const [showPaste, setShowPaste] = useState(false);
   const [pasted, setPasted] = useState("");
 
-  const scaleName = `the ${scale.name} scale for ${countryInSentence(scale.country)}`;
-  const showUs = convert === "us" && !isUsNative(scale);
-  const averageLabel = scale.averageLabel;
+  const scaleName = scale ? `the ${scale.name} scale for ${countryInSentence(scale.country)}` : "";
+  const showUs = convert === "us" && scale !== null && !isUsNative(scale);
+  const averageLabel = scale?.averageLabel ?? "GPA";
   /* "GPA" stays as is mid-sentence; "Average mark" becomes "average mark". */
   const averageInSentence = /^[A-Z]+$/.test(averageLabel) ? averageLabel : averageLabel.toLowerCase();
 
@@ -255,6 +255,7 @@ export default function GpaCalculator() {
   };
 
   const result = useMemo(() => {
+    if (!scale) return null;
     const all = summarise(scale, courses);
     if (all.units === 0) return null;
     const average = all.native / all.units;
@@ -296,23 +297,23 @@ export default function GpaCalculator() {
   }, [courses, scale, averageInSentence, previousGpa, previousUnits]);
 
   /* Rows someone started filling in but that can't be counted yet. */
-  const incomplete = courses.filter(
-    (c) =>
-      (c.term || c.name || c.units || c.grade) &&
-      (summarise(scale, [c]).counted === 0)
-  ).length;
+  const incomplete = scale
+    ? courses.filter(
+        (c) => (c.term || c.name || c.units || c.grade) && summarise(scale, [c]).counted === 0
+      ).length
+    : 0;
 
   const hasError = result != null && "error" in result;
   const fmt = (v: number) => (isScore ? v.toFixed(1) : v.toFixed(2));
   const outOf = isScore
     ? " / 100"
-    : scale.kind === "letter" && !scale.lowerIsBetter
+    : scale?.kind === "letter" && !scale.lowerIsBetter
       ? ` / ${scale.max.toFixed(2)}`
       : "";
 
   const converted = (grade: string) => {
-    const p = usPoints(scale, grade);
-    return p === undefined ? "—" : convertedLabel(scale, p);
+    const p = scale ? usPoints(scale, grade) : undefined;
+    return scale && p !== undefined ? convertedLabel(scale, p) : "—";
   };
 
   const update = (id: number, patch: Partial<Course>) =>
@@ -333,6 +334,7 @@ export default function GpaCalculator() {
   };
 
   const applyTranscript = (lines: string[], source: string) => {
+    if (!scale) return;
     const found = parseTranscript(lines, markSpec(scale));
 
     if (found.courses.length === 0) {
@@ -382,10 +384,9 @@ export default function GpaCalculator() {
   };
 
   const cols = showUs ? COLS_WITH_US : COLS_PLAIN;
-  const scaleOptions = scalesFor(scale.country, showAllScales).map((s) => ({
-    value: s.id,
-    label: s.name,
-  }));
+  const scaleOptions = scale
+    ? scalesFor(scale.country, showAllScales).map((s) => ({ value: s.id, label: s.name }))
+    : [];
 
   return (
     <div className="space-y-4">
@@ -393,7 +394,7 @@ export default function GpaCalculator() {
         <SettingRow label="Country" htmlFor="gpa-country">
           <Combobox
             id="gpa-country"
-            value={scale.country}
+            value={scale?.country ?? ""}
             options={COUNTRIES.map((c) => ({ value: c, label: c }))}
             onChange={(country) => switchScale(scalesFor(country, showAllScales)[0].id)}
             placeholder="Type or select a country"
@@ -412,7 +413,7 @@ export default function GpaCalculator() {
                     onChange={() => {
                       setShowAllScales(all);
                       /* Narrowing to Common drops a rarer scale that was chosen. */
-                      if (!all && scale.uncommon) switchScale(scalesFor(scale.country, false)[0].id);
+                      if (!all && scale?.uncommon) switchScale(scalesFor(scale.country, false)[0].id);
                     }}
                     className="accent-brand"
                   />
@@ -424,16 +425,24 @@ export default function GpaCalculator() {
               <Combobox
                 id="gpa-scale"
                 className="min-w-0 flex-1"
-                value={scaleId}
+                value={scaleId ?? ""}
                 options={scaleOptions}
                 onChange={switchScale}
                 placeholder="Type or select a grading scale"
+                disabled={!scale}
               />
-              <Button variant="outline" className="shrink-0" onClick={() => setShowScale(true)}>
+              <Button
+                variant="outline"
+                className="shrink-0"
+                disabled={!scale}
+                onClick={() => setShowScale(true)}
+              >
                 View scale
               </Button>
             </div>
-            <p className="text-xs text-muted-foreground">{scale.detail}</p>
+            <p className="text-xs text-muted-foreground">
+              {scale ? scale.detail : "Choose a country first to see its grading scales."}
+            </p>
           </div>
         </SettingRow>
 
@@ -447,7 +456,7 @@ export default function GpaCalculator() {
             <option value="us">to US</option>
             <option value="none">Don’t convert</option>
           </Select>
-          {isUsNative(scale) && (
+          {scale && isUsNative(scale) && (
             <p className="mt-1.5 text-xs text-muted-foreground">
               This scale is already a US-style 4.0 scale, so grades stay as they are.
             </p>
@@ -455,7 +464,7 @@ export default function GpaCalculator() {
         </SettingRow>
       </ToolPanel>
 
-      {showScale && <ScaleDialog scale={scale} onClose={() => setShowScale(false)} />}
+      {showScale && scale && <ScaleDialog scale={scale} onClose={() => setShowScale(false)} />}
 
       <ToolPanel className="space-y-3">
         <div>
@@ -470,7 +479,11 @@ export default function GpaCalculator() {
           </p>
         </div>
 
-        {reading ? (
+        {!scale ? (
+          <p className="rounded-xl border-2 border-dashed border-border bg-background-subtle p-8 text-center text-sm text-muted-foreground sm:p-10">
+            Choose your country and grading scale above, then upload your transcript here.
+          </p>
+        ) : reading ? (
           <div
             role="status"
             className="flex items-center justify-center gap-2 rounded-xl border-2 border-dashed border-border bg-background-subtle p-8 text-sm text-muted-foreground sm:p-10"
@@ -493,7 +506,7 @@ export default function GpaCalculator() {
         <Button
           variant="ghost"
           size="sm"
-          disabled={reading != null}
+          disabled={reading != null || !scale}
           onClick={() => setShowPaste((s) => !s)}
           aria-expanded={showPaste}
         >
@@ -501,7 +514,7 @@ export default function GpaCalculator() {
           {showPaste ? "Hide pasted text" : "Paste transcript text instead"}
         </Button>
 
-        {showPaste && (
+        {showPaste && scale && (
           <div className="space-y-2">
             <Textarea
               value={pasted}
@@ -576,7 +589,7 @@ export default function GpaCalculator() {
             <span className="border-l border-border px-3 py-2">
               {isScore ? "Mark (0–100)" : "Grade"}
             </span>
-            {showUs && (
+            {showUs && scale && (
               <span className="border-l border-border px-3 py-2">
                 {isOwnFourPoint(scale) ? "4.0 points" : "US grade"}
               </span>
@@ -637,7 +650,7 @@ export default function GpaCalculator() {
                 type="number"
                 inputMode="decimal"
                 min={0.5}
-                max={scale.maxUnits}
+                max={scale?.maxUnits}
                 step="any"
                 value={c.units}
                 onChange={(e) => update(c.id, { units: e.target.value })}
@@ -645,7 +658,16 @@ export default function GpaCalculator() {
                 aria-label={`Credits or hours, row ${index + 1}`}
                 className={cn(CELL_INPUT, "sm:border-l sm:border-border")}
               />
-              {scale.kind === "letter" ? (
+              {!scale ? (
+                <Select
+                  disabled
+                  value=""
+                  aria-label={`Grade, row ${index + 1}. Choose a country first.`}
+                  className={cn(CELL_INPUT, "sm:border-l sm:border-border text-muted-foreground")}
+                >
+                  <option value="">Grade</option>
+                </Select>
+              ) : scale.kind === "letter" ? (
                 <Select
                   value={c.grade}
                   onChange={(e) => update(c.id, { grade: e.target.value })}
@@ -673,7 +695,7 @@ export default function GpaCalculator() {
                   className={cn(CELL_INPUT, "sm:border-l sm:border-border")}
                 />
               )}
-              {showUs && (
+              {showUs && scale && (
                 <p className="flex items-center px-1 text-sm tabular-nums text-muted-foreground sm:border-l sm:border-border sm:px-3">
                   <span className="mr-1 sm:hidden">
                     {isOwnFourPoint(scale) ? "4.0 points:" : "US grade:"}
@@ -763,7 +785,11 @@ export default function GpaCalculator() {
               step="0.01"
               value={previousGpa}
               onChange={(e) => setPreviousGpa(e.target.value)}
-              placeholder={isScore ? "65" : scale.kind === "letter" && scale.lowerIsBetter ? "2.3" : (scale.max * 0.75).toFixed(2)}
+              placeholder={
+                !scale || scale.kind === "score"
+                  ? isScore ? "65" : ""
+                  : scale.lowerIsBetter ? "2.3" : (scale.max * 0.75).toFixed(2)
+              }
             />
           </Field>
           <Field label="Previous total units" htmlFor="gpa-prevu">
@@ -782,7 +808,11 @@ export default function GpaCalculator() {
       <div ref={resultsRef} className="scroll-mt-24 space-y-4">
         {calculated && hasError && <ErrorNote>{(result as { error: string }).error}</ErrorNote>}
 
-        {calculated && result && !("error" in result) && (
+        {calculated && !scale && (
+          <ErrorNote>Choose a country and grading scale above to calculate your GPA.</ErrorNote>
+        )}
+
+        {calculated && scale && result && !("error" in result) && (
           <>
             <ToolPanel>
               <p className="text-sm font-medium text-muted-foreground">
@@ -873,7 +903,7 @@ export default function GpaCalculator() {
           </p>
         )}
 
-        {calculated && !result && (
+        {calculated && scale && !result && (
           <p className="text-sm text-muted-foreground">
             Enter the credits and {isScore ? "mark" : "grade"} for at least one course to see your result.
           </p>
