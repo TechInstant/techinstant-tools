@@ -317,7 +317,7 @@ export const TOOL_CONTENT: Record<string, ToolContent> = {
   },
   "gpa-calculator": {
     seoTitle: "GPA & CGPA Calculator (5.0 and 4.0 scale)",
-    seoDescription: "Calculate your semester GPA and cumulative CGPA on either the 5.0 or 4.0 scale, with class of degree. Free and private.",
+    seoDescription: "Calculate your semester GPA and cumulative CGPA on either the 5.0 or 4.0 scale, with class of degree. Upload your transcript or enter courses by hand. Free and private.",
     about: [
         {
           heading: "How GPA is calculated",
@@ -336,6 +336,14 @@ export const TOOL_CONTENT: Record<string, ToolContent> = {
         {
           q: "Why is my CGPA different from my school portal?",
           a: "Institutions differ on how they treat repeated courses, carry-overs and electives. This tool does a straight weighted average, so a repeat policy will make it diverge.",
+        },
+        {
+          q: "Can I upload my transcript?",
+          a: "Yes. Upload a PDF, a photo or a screenshot, or paste the results table from your student portal. The tool picks out each course code, its units and its grade, and fills in the rows for you to check. Everything is read in your browser, so the transcript is never uploaded.",
+        },
+        {
+          q: "Why were some of my courses missed or misread?",
+          a: "A row is only read when it has a course code, credit units and a letter grade, so pass/fail and withdrawn courses are left out. Photos and scanned PDFs go through text recognition, which can mistake characters, so a text PDF downloaded from your portal gives the best result. Always compare the rows with your transcript.",
         },
       ],
   },

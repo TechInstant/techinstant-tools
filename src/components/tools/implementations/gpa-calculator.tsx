@@ -1,15 +1,23 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { ClipboardPaste, Loader2, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input, Select } from "@/components/ui/input";
+import { Input, Select, Textarea } from "@/components/ui/input";
 import { ToolPanel, Field, Stat, ErrorNote } from "@/components/tools/tool-ui";
+import { FileDrop } from "@/components/tools/file-drop";
+import { describePdfError } from "@/lib/pdfjs";
+import {
+  gradeOnScale,
+  isPdf,
+  parseTranscript,
+  readTranscriptLines,
+} from "@/lib/transcript";
 
 /**
  * Grade points differ by institution, so the scale is explicit rather than
  * assumed. The 5.0 scale is the common Nigerian university scheme; 4.0 is the
- * common US scheme.
+ * common US scheme, with plus and minus grades.
  */
 const SCALES = {
   "5": {
@@ -34,9 +42,16 @@ const SCALES = {
     label: "4.0 scale (A=4)",
     grades: [
       { grade: "A", points: 4 },
+      { grade: "A-", points: 3.7 },
+      { grade: "B+", points: 3.3 },
       { grade: "B", points: 3 },
+      { grade: "B-", points: 2.7 },
+      { grade: "C+", points: 2.3 },
       { grade: "C", points: 2 },
+      { grade: "C-", points: 1.7 },
+      { grade: "D+", points: 1.3 },
       { grade: "D", points: 1 },
+      { grade: "D-", points: 0.7 },
       { grade: "F", points: 0 },
     ],
     classes: [
@@ -77,6 +92,64 @@ export default function GpaCalculator() {
   const [previousGpa, setPreviousGpa] = useState("");
   const [previousUnits, setPreviousUnits] = useState("");
 
+  /* Transcript import. `reading` holds the progress message while busy. */
+  const [reading, setReading] = useState<string | null>(null);
+  const [importError, setImportError] = useState("");
+  const [imported, setImported] = useState<{
+    source: string;
+    count: number;
+    skipped: number;
+    detected: ScaleKey | null;
+  } | null>(null);
+  const [showPaste, setShowPaste] = useState(false);
+  const [pasted, setPasted] = useState("");
+
+  const applyTranscript = (lines: string[], source: string) => {
+    const found = parseTranscript(lines, SCALES);
+    const detected = found.scale as ScaleKey | null;
+    const target = detected ?? scaleKey;
+
+    let skipped = found.skipped;
+    const rows: Course[] = [];
+    for (const c of found.courses) {
+      const grade = gradeOnScale(SCALES[target], c.grade);
+      if (!grade) {
+        skipped++;
+        continue;
+      }
+      rows.push({ id: nextId++, name: c.name, units: String(c.units), grade });
+    }
+
+    if (rows.length === 0) {
+      setImportError(
+        `No courses could be read from ${source}. Each row needs a course code, credit units and a letter grade. You can still enter your courses by hand below.`
+      );
+      return;
+    }
+    setScaleKey(target);
+    setCourses(rows);
+    setImported({ source, count: rows.length, skipped, detected });
+  };
+
+  const onTranscript = async (files: File[]) => {
+    const file = files[0];
+    setImportError("");
+    setImported(null);
+    setReading("Opening the file…");
+    try {
+      applyTranscript(await readTranscriptLines(file, setReading), file.name);
+    } catch (err) {
+      const name = (err as { name?: string })?.name ?? "";
+      setImportError(
+        isPdf(file) && /^(Password|InvalidPDF)Exception$/.test(name)
+          ? describePdfError(err)
+          : "That file couldn’t be read. Photos and scanned PDFs need an internet connection the first time, to load text recognition. You can also paste the transcript text instead."
+      );
+    } finally {
+      setReading(null);
+    }
+  };
+
   const result = useMemo(() => {
     let points = 0;
     let units = 0;
@@ -115,6 +188,101 @@ export default function GpaCalculator() {
 
   return (
     <div className="space-y-4">
+      <ToolPanel className="space-y-3">
+        <div>
+          <h2 className="text-sm font-bold text-foreground">
+            Fill in from a transcript (optional)
+          </h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Upload a PDF, photo or screenshot of your transcript and the courses
+            below are filled in for you to check. It is read in your browser and
+            never uploaded.
+          </p>
+        </div>
+
+        {reading ? (
+          <div
+            role="status"
+            className="flex items-center justify-center gap-2 rounded-xl border-2 border-dashed border-border bg-background-subtle p-8 text-sm text-muted-foreground sm:p-10"
+          >
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+            {reading}
+          </div>
+        ) : (
+          <FileDrop
+            accept="application/pdf,.pdf,image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+            extensions={[".pdf", ".png", ".jpg", ".jpeg", ".webp"]}
+            mimePrefixes={["application/pdf", "image/png", "image/jpeg", "image/webp"]}
+            maxBytes={25 * 1024 * 1024}
+            hint="PDF, PNG, JPG or WebP. Text PDFs from your student portal read best."
+            onFiles={onTranscript}
+            onError={setImportError}
+          />
+        )}
+
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={reading != null}
+          onClick={() => setShowPaste((s) => !s)}
+          aria-expanded={showPaste}
+        >
+          <ClipboardPaste />
+          {showPaste ? "Hide pasted text" : "Paste transcript text instead"}
+        </Button>
+
+        {showPaste && (
+          <div className="space-y-2">
+            <Textarea
+              value={pasted}
+              onChange={(e) => setPasted(e.target.value)}
+              placeholder={"Copy the results table from your student portal and paste it here, for example:\nCSC 101  Introduction to Computing  3  A\nMTH 101  Elementary Mathematics I  3  B"}
+              aria-label="Transcript text"
+              className="min-h-32 font-mono text-xs"
+            />
+            <Button
+              variant="outline"
+              disabled={!pasted.trim() || reading != null}
+              onClick={() => {
+                setImportError("");
+                setImported(null);
+                applyTranscript(pasted.split("\n"), "the pasted text");
+              }}
+            >
+              Read courses
+            </Button>
+          </div>
+        )}
+
+        {importError && <ErrorNote>{importError}</ErrorNote>}
+
+        {imported && (
+          <div role="status" className="space-y-1 rounded-lg bg-brand/5 p-3 text-sm">
+            <p className="font-medium text-foreground">
+              Filled in {imported.count} {imported.count === 1 ? "course" : "courses"} from{" "}
+              {imported.source}.
+            </p>
+            <p className="text-muted-foreground">
+              {imported.detected
+                ? `The grades match the ${SCALES[imported.detected].label}, so that scale is selected.`
+                : "Check that the grading scale below matches your school."}{" "}
+              If the transcript covers several semesters, the result is your CGPA
+              across all of them.
+            </p>
+            {imported.skipped > 0 && (
+              <p className="text-muted-foreground">
+                {imported.skipped === 1
+                  ? "1 course was left out because it had no letter grade (such as P or W) or its units could not be read."
+                  : `${imported.skipped} courses were left out because they had no letter grade (such as P or W) or their units could not be read.`}
+              </p>
+            )}
+            <p className="text-muted-foreground">
+              Compare every row with your transcript before relying on the result.
+            </p>
+          </div>
+        )}
+      </ToolPanel>
+
       <ToolPanel className="space-y-4">
         <Field label="Grading scale" htmlFor="gpa-scale">
           <Select
@@ -123,11 +291,11 @@ export default function GpaCalculator() {
             onChange={(e) => {
               const next = e.target.value as ScaleKey;
               setScaleKey(next);
-              /* Remap any grade that doesn't exist on the new scale. Widened to
-                 string[] because `as const` narrows these to literal unions. */
-              const valid: string[] = SCALES[next].grades.map((g) => g.grade);
+              /* Remap any grade that doesn't exist on the new scale, keeping
+                 the letter when only the +/- is missing (B+ becomes B). */
+              const fallback = SCALES[next].grades[0].grade;
               setCourses((list) =>
-                list.map((c) => ({ ...c, grade: valid.includes(c.grade) ? c.grade : valid[0] }))
+                list.map((c) => ({ ...c, grade: gradeOnScale(SCALES[next], c.grade) ?? fallback }))
               );
             }}
             className="sm:max-w-64"
@@ -141,7 +309,7 @@ export default function GpaCalculator() {
         </Field>
 
         <div className="space-y-2">
-          <div className="hidden gap-2 px-1 text-xs font-medium text-muted-foreground sm:grid sm:grid-cols-[1fr_5rem_6rem_2.5rem]">
+          <div className="hidden gap-2 px-1 text-xs font-medium text-muted-foreground sm:grid sm:grid-cols-[1fr_5rem_7rem_2.5rem]">
             <span>Course (optional)</span>
             <span>Units</span>
             <span>Grade</span>
@@ -151,7 +319,7 @@ export default function GpaCalculator() {
           {courses.map((c) => (
             <div
               key={c.id}
-              className="grid gap-2 sm:grid-cols-[1fr_5rem_6rem_2.5rem] sm:items-center"
+              className="grid gap-2 sm:grid-cols-[1fr_5rem_7rem_2.5rem] sm:items-center"
             >
               <Input
                 value={c.name}
@@ -258,7 +426,8 @@ export default function GpaCalculator() {
 
           <div className="grid grid-cols-2 gap-3">
             <Stat label="Total units" value={result.units} />
-            <Stat label="Total grade points" value={result.points} />
+            {/* Rounded because +/- points (3.7, 3.3…) leave float noise. */}
+            <Stat label="Total grade points" value={Number(result.points.toFixed(2))} />
           </div>
         </>
       )}
