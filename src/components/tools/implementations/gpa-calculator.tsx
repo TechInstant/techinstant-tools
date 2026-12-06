@@ -1,11 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { ClipboardPaste, Loader2, Plus, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { ClipboardPaste, Loader2, Plus, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { ToolPanel, Field, Stat, ErrorNote } from "@/components/tools/tool-ui";
 import { FileDrop } from "@/components/tools/file-drop";
+import { useBodyScrollLock } from "@/hooks/use-body-scroll-lock";
 import { describePdfError } from "@/lib/pdfjs";
 import { isPdf, parseTranscript, readTranscriptLines } from "@/lib/transcript";
 import {
@@ -13,14 +14,17 @@ import {
   DEFAULT_SCALE_ID,
   SCALES,
   averageRange,
-  bandRanges,
   classify,
+  isOwnFourPoint,
   isUsNative,
   markSpec,
   matchGrade,
   nativePoints,
   scaleById,
+  scaleRows,
+  usGradeLabel,
   usPoints,
+  type GradingScale,
   type LetterGrade,
 } from "@/lib/grading-scales";
 
@@ -50,6 +54,106 @@ const blank = (grade = ""): Course => ({
 const gradeLabel = (g: LetterGrade) =>
   String(g.points) === String(Number(g.grade)) ? g.grade : `${g.grade} (${g.points})`;
 
+/** A course's converted grade: China's own 4.0 points, or a US letter. */
+const convertedLabel = (scale: GradingScale, points: number) =>
+  isOwnFourPoint(scale) ? points.toFixed(1) : usGradeLabel(points);
+
+/** "the United States", but "Nigeria". */
+const countryInSentence = (country: string) =>
+  /^United /.test(country) ? `the ${country}` : country;
+
+/** Every grade on the scale, opened from "View all" beside the picker. */
+function ScaleDialog({ scale, onClose }: { scale: GradingScale; onClose: () => void }) {
+  useBodyScrollLock(true);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const rows = scaleRows(scale);
+  const has = {
+    grade: rows.some((r) => r.grade),
+    marks: rows.some((r) => r.marks),
+    description: rows.some((r) => r.description),
+    points: rows.some((r) => r.points !== undefined),
+  };
+  const showUs = !isUsNative(scale);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center px-3 pt-16 sm:px-4 sm:pt-24"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="gpa-scale-title"
+    >
+      <button
+        type="button"
+        aria-label="Close grading scale"
+        className="absolute inset-0 cursor-default bg-foreground/25 backdrop-blur-sm dark:bg-black/60"
+        onClick={onClose}
+      />
+
+      <div className="relative flex max-h-[80vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl">
+        <div className="flex items-start justify-between gap-3 border-b border-border p-4">
+          <div>
+            <h2 id="gpa-scale-title" className="font-bold text-foreground">
+              {scale.country}: {scale.name}
+            </h2>
+            <p className="mt-0.5 text-sm text-muted-foreground">{scale.detail}</p>
+          </div>
+          <Button variant="ghost" size="icon" aria-label="Close grading scale" onClick={onClose} autoFocus>
+            <X />
+          </Button>
+        </div>
+
+        <div className="overflow-y-auto p-4">
+          <table className="w-full text-left text-sm tabular-nums">
+            <thead className="text-xs text-muted-foreground">
+              <tr>
+                {has.grade && <th className="py-1 pr-3 font-medium">Grade</th>}
+                {has.marks && <th className="py-1 pr-3 font-medium">Marks</th>}
+                {has.description && <th className="py-1 pr-3 font-medium">Description</th>}
+                {has.points && <th className="py-1 pr-3 font-medium">Points</th>}
+                {showUs && (
+                  <th className="py-1 font-medium">
+                    {isOwnFourPoint(scale) ? "4.0 points" : "US grade"}
+                  </th>
+                )}
+              </tr>
+            </thead>
+            <tbody className="text-foreground">
+              {rows.map((r, i) => (
+                <tr key={r.grade ?? r.marks ?? i} className="border-t border-border">
+                  {has.grade && <td className="py-1.5 pr-3 font-semibold">{r.grade}</td>}
+                  {has.marks && (
+                    <td className="py-1.5 pr-3 text-muted-foreground">{r.marks ?? "—"}</td>
+                  )}
+                  {has.description && <td className="py-1.5 pr-3">{r.description ?? "—"}</td>}
+                  {has.points && <td className="py-1.5 pr-3">{r.points}</td>}
+                  {showUs && <td className="py-1.5">{convertedLabel(scale, r.us)}</td>}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+
+          {showUs && !isOwnFourPoint(scale) && (
+            <p className="mt-3 text-xs text-muted-foreground">
+              There is no official conversion between countries. Universities
+              and credential evaluators such as WES use their own tables, so
+              treat the US grade as a guide.
+            </p>
+          )}
+          {scale.note && <p className="mt-2 text-xs text-muted-foreground">{scale.note}</p>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function GpaCalculator() {
   const [scaleId, setScaleId] = useState(DEFAULT_SCALE_ID);
   const scale = scaleById(scaleId);
@@ -73,8 +177,10 @@ export default function GpaCalculator() {
   } | null>(null);
   const [showPaste, setShowPaste] = useState(false);
   const [pasted, setPasted] = useState("");
+  const [showScale, setShowScale] = useState(false);
 
-  const scaleName = `${scale.country}, ${scale.name}`;
+  const scaleName = `the ${scale.name} scale for ${countryInSentence(scale.country)}`;
+  const showUs = !isUsNative(scale);
   const averageLabel = scale.averageLabel;
   /* "GPA" stays as is mid-sentence; "Average mark" becomes "average mark". */
   const averageInSentence = /^[A-Z]+$/.test(averageLabel) ? averageLabel : averageLabel.toLowerCase();
@@ -142,6 +248,11 @@ export default function GpaCalculator() {
       ? ` / ${scale.max.toFixed(2)}`
       : "";
 
+  const converted = (grade: string) => {
+    const p = usPoints(scale, grade);
+    return p === undefined ? "—" : convertedLabel(scale, p);
+  };
+
   const update = (id: number, patch: Partial<Course>) =>
     setCourses((list) => list.map((c) => (c.id === id ? { ...c, ...patch } : c)));
 
@@ -151,7 +262,7 @@ export default function GpaCalculator() {
     if (found.courses.length === 0) {
       setImportError(
         found.offScale > 0
-          ? `The grades in ${source} don’t match the ${scaleName} scale. Choose the right country and grading scale above, then try again.`
+          ? `The grades in ${source} don’t match ${scaleName}. Choose the right country and grading scale above, then try again.`
           : `No courses could be read from ${source}. Each course row needs its credit units and its grade or mark. You can still enter your courses by hand below.`
       );
       return;
@@ -202,16 +313,23 @@ export default function GpaCalculator() {
             ))}
           </Select>
         </Field>
-        <Field label="Grading scale" htmlFor="gpa-scale">
-          <Select id="gpa-scale" value={scaleId} onChange={(e) => switchScale(e.target.value)}>
-            {SCALES.filter((s) => s.country === scale.country).map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </Select>
+        <Field label="Grading scale" htmlFor="gpa-scale" hint={scale.detail}>
+          <div className="flex gap-2">
+            <Select id="gpa-scale" value={scaleId} onChange={(e) => switchScale(e.target.value)}>
+              {SCALES.filter((s) => s.country === scale.country).map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </Select>
+            <Button variant="outline" className="shrink-0" onClick={() => setShowScale(true)}>
+              View all
+            </Button>
+          </div>
         </Field>
       </ToolPanel>
+
+      {showScale && <ScaleDialog scale={scale} onClose={() => setShowScale(false)} />}
 
       <ToolPanel className="space-y-3">
         <div>
@@ -286,7 +404,7 @@ export default function GpaCalculator() {
           <div role="status" className="space-y-1 rounded-lg bg-brand/5 p-3 text-sm">
             <p className="font-medium text-foreground">
               Filled in {imported.count} {imported.count === 1 ? "course" : "courses"} from{" "}
-              {imported.source}, read on the {scaleName} scale.
+              {imported.source}, read on {scaleName}.
             </p>
             <p className="text-muted-foreground">
               If the transcript covers several semesters, the result is your
@@ -316,17 +434,20 @@ export default function GpaCalculator() {
 
       <ToolPanel className="space-y-4">
         <div className="space-y-2">
-          <div className="hidden gap-2 px-1 text-xs font-medium text-muted-foreground sm:grid sm:grid-cols-[1fr_5rem_7rem_2.5rem]">
+          <div
+            className={`hidden gap-2 px-1 text-xs font-medium text-muted-foreground sm:grid ${showUs ? "sm:grid-cols-[1fr_5rem_7rem_6rem_2.5rem]" : "sm:grid-cols-[1fr_5rem_7rem_2.5rem]"}`}
+          >
             <span>Course (optional)</span>
             <span>Units</span>
             <span>{isScore ? "Mark (0–100)" : "Grade"}</span>
+            {showUs && <span>{isOwnFourPoint(scale) ? "4.0 points" : "US grade"}</span>}
             <span />
           </div>
 
           {courses.map((c) => (
             <div
               key={c.id}
-              className="grid gap-2 sm:grid-cols-[1fr_5rem_7rem_2.5rem] sm:items-center"
+              className={`grid gap-2 sm:items-center ${showUs ? "sm:grid-cols-[1fr_5rem_7rem_6rem_2.5rem]" : "sm:grid-cols-[1fr_5rem_7rem_2.5rem]"}`}
             >
               <Input
                 value={c.name}
@@ -371,6 +492,14 @@ export default function GpaCalculator() {
                   placeholder="Mark"
                   aria-label="Mark out of 100"
                 />
+              )}
+              {showUs && (
+                <p className="px-1 text-sm tabular-nums text-muted-foreground">
+                  <span className="sm:hidden">
+                    {isOwnFourPoint(scale) ? "4.0 points: " : "US grade: "}
+                  </span>
+                  {converted(c.grade)}
+                </p>
               )}
               <Button
                 variant="ghost"
@@ -447,7 +576,7 @@ export default function GpaCalculator() {
               <p className="mt-2 text-sm font-semibold text-brand">{result.cls}</p>
             )}
 
-            {!isUsNative(scale) && (
+            {showUs && (
               <div className="mt-4 border-t border-border pt-4">
                 <p className="text-sm font-medium text-muted-foreground">
                   {scale.kind === "score" ? scale.gpaLabel : "US 4.0 equivalent"}
@@ -483,54 +612,6 @@ export default function GpaCalculator() {
           Enter credit units and {isScore ? "marks" : "grades"} to see your result.
         </p>
       )}
-
-      <ToolPanel>
-        <details>
-          <summary className="cursor-pointer text-sm font-bold text-foreground">
-            How {scale.country} grades {isUsNative(scale) ? "are scored" : "convert to the US 4.0 scale"}
-          </summary>
-          <table className="mt-3 w-full text-left text-sm tabular-nums">
-            <thead className="text-xs text-muted-foreground">
-              <tr>
-                <th className="py-1 pr-3 font-medium">{isScore ? "Mark" : "Grade"}</th>
-                {scale.kind === "letter" && scale.grades.some((g) => g.range) && (
-                  <th className="py-1 pr-3 font-medium">Mark</th>
-                )}
-                {scale.kind === "letter" && <th className="py-1 pr-3 font-medium">Points</th>}
-                {!isUsNative(scale) && (
-                  <th className="py-1 font-medium">{isScore ? "4.0 points" : "US 4.0"}</th>
-                )}
-              </tr>
-            </thead>
-            <tbody className="text-foreground">
-              {scale.kind === "letter"
-                ? scale.grades.map((g) => (
-                    <tr key={g.grade} className="border-t border-border">
-                      <td className="py-1 pr-3 font-semibold">{g.grade}</td>
-                      {scale.grades.some((x) => x.range) && (
-                        <td className="py-1 pr-3 text-muted-foreground">{g.range ?? "—"}</td>
-                      )}
-                      <td className="py-1 pr-3">{g.points}</td>
-                      {!isUsNative(scale) && <td className="py-1">{g.us.toFixed(1)}</td>}
-                    </tr>
-                  ))
-                : bandRanges(scale).map((b) => (
-                    <tr key={b.range} className="border-t border-border">
-                      <td className="py-1 pr-3 font-semibold">{b.range}</td>
-                      <td className="py-1">{b.us.toFixed(1)}</td>
-                    </tr>
-                  ))}
-            </tbody>
-          </table>
-          {!isUsNative(scale) && (scale.kind === "letter" || scale.approximate) && (
-            <p className="mt-3 text-xs text-muted-foreground">
-              There is no official conversion between countries. Universities
-              and credential evaluators such as WES use their own tables, so
-              treat the US figure as a guide.
-            </p>
-          )}
-        </details>
-      </ToolPanel>
     </div>
   );
 }
