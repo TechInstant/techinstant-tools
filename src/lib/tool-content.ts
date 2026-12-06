@@ -329,13 +329,13 @@ export const TOOL_CONTENT: Record<string, ToolContent> = {
         },
         {
           heading: "Converting to the US 4.0 scale",
-          body: "Choose your country and grading scale, and the result shows both your average on that scale and an approximate US 4.0 equivalent. Each grade is converted course by course and then weighted by units, the same way US universities work out a GPA. Open the conversion table under the result to see exactly how each grade is counted.",
+          body: "Choose your country and grading scale, and the result shows both your average on that scale and an approximate US 4.0 equivalent. Each grade is converted course by course and then weighted by units, the same way US universities work out a GPA. Each course shows its US grade, and View all, beside the grading scale, lists every grade on the scale with its US equivalent.",
         },
       ],
     faq: [
         {
           q: "Which scale should I choose?",
-          a: "Choose the country where you studied, then the scale your institution uses. Nigerian universities use the 5.0 scale and polytechnics the NBTE 4.0 scale; the UK and Kenya mark out of 100; China has several methods, so check which one your university uses. Your student handbook is the final word.",
+          a: "Choose the country where you studied. Its Common scale is selected first; pick another if your institution uses one, such as Polytechnic in Nigeria, A+ = 4.33 in the United States, or Peking University in China. Use View all to compare the grades with your transcript. Your student handbook is the final word.",
         },
         {
           q: "Is the US 4.0 equivalent official?",
