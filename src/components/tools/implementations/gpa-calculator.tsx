@@ -204,7 +204,9 @@ const CELL_INPUT =
   "sm:h-11 sm:rounded-none sm:border-0 sm:bg-transparent sm:focus-visible:ring-inset";
 
 export default function GpaCalculator() {
-  /* Nothing is chosen until the person picks a country, as on Scholaro. */
+  /* Nothing is chosen until the person picks a country and then a scale, as
+     on Scholaro. */
+  const [country, setCountry] = useState<string | null>(null);
   const [scaleId, setScaleId] = useState<string | null>(null);
   const scale = scaleId ? scaleById(scaleId) : null;
   const isScore = scale?.kind === "score";
@@ -249,6 +251,17 @@ export default function GpaCalculator() {
     /* Keep grades the new scale shares (B+ becomes B); clear the rest rather
        than guess. The previous standing was on the old scale, so it goes too. */
     setCourses((list) => list.map((c) => ({ ...c, grade: matchGrade(next, c.grade) ?? "" })));
+    setPreviousGpa("");
+    setImported(null);
+    setImportError("");
+  };
+
+  /* A new country empties the scale until one is picked. Grades are kept, so
+     choosing a scale that shares them (A, B, C…) carries them over. */
+  const switchCountry = (next: string) => {
+    if (next === country) return;
+    setCountry(next);
+    setScaleId(null);
     setPreviousGpa("");
     setImported(null);
     setImportError("");
@@ -384,8 +397,8 @@ export default function GpaCalculator() {
   };
 
   const cols = showUs ? COLS_WITH_US : COLS_PLAIN;
-  const scaleOptions = scale
-    ? scalesFor(scale.country, showAllScales).map((s) => ({ value: s.id, label: s.name }))
+  const scaleOptions = country
+    ? scalesFor(country, showAllScales).map((s) => ({ value: s.id, label: s.name }))
     : [];
 
   return (
@@ -394,9 +407,9 @@ export default function GpaCalculator() {
         <SettingRow label="Country" htmlFor="gpa-country">
           <Combobox
             id="gpa-country"
-            value={scale?.country ?? ""}
+            value={country ?? ""}
             options={COUNTRIES.map((c) => ({ value: c, label: c }))}
-            onChange={(country) => switchScale(scalesFor(country, showAllScales)[0].id)}
+            onChange={switchCountry}
             placeholder="Type or select a country"
           />
         </SettingRow>
@@ -413,7 +426,7 @@ export default function GpaCalculator() {
                     onChange={() => {
                       setShowAllScales(all);
                       /* Narrowing to Common drops a rarer scale that was chosen. */
-                      if (!all && scale?.uncommon) switchScale(scalesFor(scale.country, false)[0].id);
+                      if (!all && scale?.uncommon) setScaleId(null);
                     }}
                     className="accent-brand"
                   />
@@ -429,7 +442,7 @@ export default function GpaCalculator() {
                 options={scaleOptions}
                 onChange={switchScale}
                 placeholder="Type or select a grading scale"
-                disabled={!scale}
+                disabled={!country}
               />
               <Button
                 variant="outline"
@@ -441,7 +454,11 @@ export default function GpaCalculator() {
               </Button>
             </div>
             <p className="text-xs text-muted-foreground">
-              {scale ? scale.detail : "Choose a country first to see its grading scales."}
+              {scale
+                ? scale.detail
+                : country
+                  ? "Choose the scale your institution uses. Choose All to see rarer scales."
+                  : "Choose a country first to see its grading scales."}
             </p>
           </div>
         </SettingRow>
@@ -662,7 +679,7 @@ export default function GpaCalculator() {
                 <Select
                   disabled
                   value=""
-                  aria-label={`Grade, row ${index + 1}. Choose a country first.`}
+                  aria-label={`Grade, row ${index + 1}. Choose a grading scale first.`}
                   className={cn(CELL_INPUT, "sm:border-l sm:border-border text-muted-foreground")}
                 >
                   <option value="">Grade</option>
