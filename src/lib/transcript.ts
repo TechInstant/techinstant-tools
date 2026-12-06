@@ -26,6 +26,8 @@ export interface MarkSpec {
 }
 
 export interface TranscriptCourse {
+  /** The term heading the course sat under, when one was found. */
+  term?: string;
   name: string;
   units: number;
   /** Already mapped onto the selected scale. */
@@ -179,6 +181,27 @@ const UNGRADED = new Set([
 const SUMMARY =
   /\b(total|average|avg|gpa|cgpa|sgpa|wam|semester|term|session|year|level|page|student|matric|date|credits? (earned|attempted))\b/i;
 
+const TERM_WORDS =
+  /\b(first|second|third|1st|2nd|3rd|harmattan|rain)\s+(semester|term|quarter)\b|\bsemester\s*[1-3]\b|\byear\s*[1-6]\b|\b(fall|spring|summer|winter|autumn)\s+(19|20)\d{2}\b|\b[1-7]00\s*level\b/i;
+const YEAR_RANGE = /\b((?:19|20)\d{2})\s*[/-]\s*((?:19|20)?\d{2})\b/;
+const TERM_SUMMARY = /\b(gpa|cgpa|sgpa|total|average|tcu|tgp|tnu)\b/i;
+
+/**
+ * A heading such as "Fall 2023", "2019/2020 First Semester" or "200 Level".
+ * A year range only counts when the years run on ("2019/2020", "2023-24"),
+ * so a printed date like "2024-01-15" isn't taken for a session.
+ */
+function termHeading(line: string): string | null {
+  const text = line.replace(/\s+/g, " ").trim();
+  if (!text || TERM_SUMMARY.test(text)) return null;
+
+  const range = YEAR_RANGE.exec(text);
+  const runsOn =
+    range !== null && Number(range[2].slice(-2)) === (Number(range[1]) + 1) % 100;
+  if (!runsOn && !TERM_WORDS.test(text)) return null;
+  return text.replace(/[:\-–]+$/, "").trim().slice(0, 40);
+}
+
 function tokenize(line: string): string[] {
   return line
     .replace(/[|│]/g, " ")
@@ -208,6 +231,7 @@ const nameOf = (code: string, title: string) =>
   [code, title].filter(Boolean).join(" ");
 
 interface Row {
+  term?: string;
   name: string;
   /** Grade on the selected scale. Numeric rows set it once columns are known. */
   grade: string;
@@ -299,12 +323,14 @@ export function parseTranscript(lines: string[], spec: MarkSpec): TranscriptResu
   const rows: Row[] = [];
   let skipped = 0;
   let offScale = 0;
+  let term: string | undefined;
 
   for (const line of lines) {
     const parsed = spec.kind === "letter" ? parseLetterLine(line, spec) : parseNumberLine(line);
     if (parsed === "ungraded") skipped++;
     else if (parsed === "offScale") offScale++;
-    else if (parsed) rows.push(parsed);
+    else if (parsed) rows.push({ ...parsed, term });
+    else term = termHeading(line) ?? term;
   }
 
   const courses =
@@ -353,7 +379,7 @@ function pickLetterUnits(
     const units = isUnits(preferred)
       ? preferred
       : keys.map((k) => at(row, k)).find(isUnits);
-    if (units !== undefined) courses.push({ name: row.name, units, grade: row.grade });
+    if (units !== undefined) courses.push({ term: row.term, name: row.name, units, grade: row.grade });
   }
   return courses;
 }
@@ -396,6 +422,7 @@ function pickNumberColumns(
     const pair = pairs.find((p) => fits(row, p.u, p.m));
     if (!pair) continue;
     courses.push({
+      term: row.term,
       name: row.name,
       units: row.before[pair.u],
       grade: spec.toGrade(String(row.before[pair.m]))!,
