@@ -6,31 +6,38 @@
  * and its English model are downloaded — the transcript itself never leaves
  * the device.
  *
- * Transcripts differ by institution, so parsing is deliberately strict: a line
- * only counts as a course when it has a course code, a credit-unit number and
- * a letter grade. Which column holds the units is decided once for the whole
- * document by voting across rows, because a single line ("3 65 B 12") is
- * ambiguous on its own while a whole table rarely is.
+ * Marks are read against the grading scale the person has chosen, so a "P"
+ * is a grade on India's scale but a pass/fail mark on the US one. Which column
+ * holds the units (and, for numeric marks, the mark) is decided once for the
+ * whole document by voting across rows, because a single line ("3 65 B 12")
+ * is ambiguous on its own while a whole table rarely is.
  */
 import { loadPdfJs } from "@/lib/pdfjs";
 
-export interface GradeScale {
-  grades: readonly { grade: string; points: number }[];
+/** What the parser needs to know about the selected grading scale. */
+export interface MarkSpec {
+  /** "letter": marks are words like B+ or AB. "number": marks like 68 or 1.3. */
+  kind: "letter" | "number";
+  /** The scale's grade for a printed mark, or null when it isn't one. */
+  toGrade: (printed: string) => string | null;
+  /** Grade points, used to recognise a grade-points column. */
+  pointsOf: (grade: string) => number | undefined;
+  maxUnits: number;
 }
 
 export interface TranscriptCourse {
   name: string;
   units: number;
-  /** As printed, e.g. "B+". Map it onto a scale with `gradeOnScale`. */
+  /** Already mapped onto the selected scale. */
   grade: string;
 }
 
 export interface TranscriptResult {
   courses: TranscriptCourse[];
-  /** Course rows left out: no letter grade (P, W…) or no readable units. */
+  /** Course rows left out: no grade (P, W…) or no readable units. */
   skipped: number;
-  /** Scale key the grades and points point to, or null when unclear. */
-  scale: string | null;
+  /** Rows whose letter grade isn't on the selected scale. */
+  offScale: number;
 }
 
 /* ------------------------------------------------------------- reading */
@@ -155,10 +162,12 @@ async function recognise(
 
 /* ------------------------------------------------------------- parsing */
 
-const CODE_JOINED = /^([A-Z]{2,5})-?(\d{3,4}[A-Z]?)$/;
+const CODE_JOINED = /^([A-Z]{1,5})-?(\d{3,8}[A-Z]?)$/;
 const CODE_SUBJECT = /^[A-Z]{2,5}$/;
 const CODE_NUMBER = /^\d{3,4}[A-Z]?$/;
-const LETTER_GRADE = /^[A-F][+-]?$/;
+/** Purely numeric course codes, as many Chinese universities use. */
+const CODE_DIGITS = /^\d{5,10}$/;
+const LETTER_LIKE = /^[A-F][+-]?$/;
 const NUMBER = /^\d{1,3}(\.\d{1,2})?$/;
 
 /** Marks that sit in the grade column but carry no grade points. */
@@ -166,87 +175,109 @@ const UNGRADED = new Set([
   "P", "NP", "S", "U", "W", "WF", "WP", "NR", "IP", "AU", "CR", "NC", "EX", "TR", "INC", "NG",
 ]);
 
-/** Units are whole or half numbers in a believable range. */
-const isUnits = (n: number) => n > 0 && n <= 12 && Number.isInteger(n * 2);
+/** Summary lines that look like rows once there is no course code to anchor on. */
+const SUMMARY =
+  /\b(total|average|avg|gpa|cgpa|sgpa|wam|semester|term|session|year|level|page|student|matric|date|credits? (earned|attempted))\b/i;
 
-interface Row {
-  name: string;
-  grade: string;
-  /** Numbers in the run just before the grade, nearest first. */
-  before: number[];
-  /** Numbers after the grade, nearest first. */
-  after: number[];
-}
-
-function parseLine(line: string): Row | "ungraded" | null {
-  const tokens = line
+function tokenize(line: string): string[] {
+  return line
     .replace(/[|│]/g, " ")
     .split(/\s+/)
     .map((t) => t.replace(/^[(\[,;:]+|[)\],;:]+$/g, ""))
+    /* Decimal commas, as in German grades ("1,3") and ECTS ("7,5"). */
+    .map((t) => (/^\d+,\d{1,2}$/.test(t) ? t.replace(",", ".") : t))
     .filter(Boolean);
+}
 
-  let code = "";
-  let codeEnd = -1;
-  for (let i = 0; i < tokens.length && codeEnd < 0; i++) {
+function findCode(tokens: string[]): { code: string; end: number } | null {
+  if (CODE_DIGITS.test(tokens[0] ?? "")) return { code: tokens[0], end: 0 };
+  for (let i = 0; i < tokens.length; i++) {
     const joined = CODE_JOINED.exec(tokens[i]);
+    /* "CSC101" reads better as "CSC 101"; "B0911010" is kept as printed. */
     if (joined) {
-      code = `${joined[1]} ${joined[2]}`;
-      codeEnd = i;
-    } else if (CODE_SUBJECT.test(tokens[i]) && CODE_NUMBER.test(tokens[i + 1] ?? "")) {
-      code = `${tokens[i]} ${tokens[i + 1]}`;
-      codeEnd = i + 1;
+      return { code: joined[1].length > 1 ? `${joined[1]} ${joined[2]}` : tokens[i], end: i };
+    }
+    if (CODE_SUBJECT.test(tokens[i]) && CODE_NUMBER.test(tokens[i + 1] ?? "")) {
+      return { code: `${tokens[i]} ${tokens[i + 1]}`, end: i + 1 };
     }
   }
-  if (codeEnd < 0) return null;
+  return null;
+}
+
+const nameOf = (code: string, title: string) =>
+  [code, title].filter(Boolean).join(" ");
+
+interface Row {
+  name: string;
+  /** Grade on the selected scale. Numeric rows set it once columns are known. */
+  grade: string;
+  /** Letter rows: numbers before the grade, nearest first. Numeric rows:
+      the trailing numbers, last first. */
+  before: number[];
+  /** Letter rows: numbers after the grade, nearest first. */
+  after: number[];
+}
+
+type LineResult = Row | "ungraded" | "offScale" | null;
+
+function parseLetterLine(line: string, spec: MarkSpec): LineResult {
+  const tokens = tokenize(line);
+  const found = findCode(tokens);
+  if (!found) return null;
 
   /* The grade is the last grade-like mark, since titles come before it and
      can themselves contain a lone letter ("Programming in C"). */
   let mark = -1;
-  for (let i = tokens.length - 1; i > codeEnd; i--) {
-    if (LETTER_GRADE.test(tokens[i]) || UNGRADED.has(tokens[i])) {
+  for (let i = tokens.length - 1; i > found.end; i--) {
+    const t = tokens[i];
+    if (spec.toGrade(t) !== null || LETTER_LIKE.test(t) || UNGRADED.has(t)) {
       mark = i;
       break;
     }
   }
   if (mark < 0) return null;
-  if (UNGRADED.has(tokens[mark])) return "ungraded";
+
+  const grade = spec.toGrade(tokens[mark]);
+  if (grade === null) return UNGRADED.has(tokens[mark]) ? "ungraded" : "offScale";
 
   let runStart = mark;
-  while (runStart - 1 > codeEnd && NUMBER.test(tokens[runStart - 1])) runStart--;
-
-  const before = tokens.slice(runStart, mark).map(Number).reverse();
-  const after = tokens.slice(mark + 1).filter((t) => NUMBER.test(t)).map(Number);
-  const title = tokens.slice(codeEnd + 1, runStart).join(" ");
+  while (runStart - 1 > found.end && NUMBER.test(tokens[runStart - 1])) runStart--;
 
   return {
-    name: title ? `${code} ${title}` : code,
-    grade: tokens[mark],
-    before,
-    after,
+    name: nameOf(found.code, tokens.slice(found.end + 1, runStart).join(" ")),
+    grade,
+    before: tokens.slice(runStart, mark).map(Number).reverse(),
+    after: tokens.slice(mark + 1).filter((t) => NUMBER.test(t)).map(Number),
   };
 }
 
-/** Column keys in tie-break order: nearest the grade first, before beats after. */
-function slotKeys(rows: Row[]): string[] {
-  const depth = Math.max(0, ...rows.map((r) => Math.max(r.before.length, r.after.length)));
-  const keys: string[] = [];
-  for (let i = 0; i < depth; i++) keys.push(`b${i}`, `a${i}`);
-  return keys;
-}
+function parseNumberLine(line: string): LineResult {
+  const tokens = tokenize(line);
+  const found = findCode(tokens);
+  const start = found ? found.end + 1 : 0;
 
-const valueAt = (row: Row, key: string) =>
-  (key[0] === "b" ? row.before : row.after)[Number(key.slice(1))];
+  let last = -1;
+  for (let i = tokens.length - 1; i >= start; i--) {
+    if (NUMBER.test(tokens[i])) {
+      last = i;
+      break;
+    }
+  }
+  if (last < 0) {
+    return found && tokens.slice(start).some((t) => UNGRADED.has(t)) ? "ungraded" : null;
+  }
 
-/** Grade points for a printed grade, ignoring a +/- the scale doesn't have. */
-export function gradeOnScale(scale: GradeScale, grade: string): string | null {
-  if (scale.grades.some((g) => g.grade === grade)) return grade;
-  const base = grade[0];
-  return scale.grades.some((g) => g.grade === base) ? base : null;
-}
+  let runStart = last;
+  while (runStart - 1 >= start && NUMBER.test(tokens[runStart - 1])) runStart--;
 
-function pointsOn(scale: GradeScale, grade: string): number | undefined {
-  const g = gradeOnScale(scale, grade);
-  return scale.grades.find((x) => x.grade === g)?.points;
+  const title = tokens.slice(start, runStart).join(" ");
+  if (!/\p{L}/u.test(title)) return null;
+  if (!found && SUMMARY.test(title)) return null;
+
+  const nums = tokens.slice(runStart, last + 1).map(Number).reverse();
+  if (nums.length < 2) return found ? "ungraded" : null;
+
+  return { name: nameOf(found?.code ?? "", title), grade: "", before: nums, after: [] };
 }
 
 /**
@@ -261,33 +292,54 @@ function hasMatchingPoints(row: Row, units: number, points: number | undefined) 
   return others.some((n) => Math.abs(n - total) < 0.011);
 }
 
-export function parseTranscript(
-  lines: string[],
-  scales: Record<string, GradeScale>
-): TranscriptResult {
+export function parseTranscript(lines: string[], spec: MarkSpec): TranscriptResult {
+  const isUnits = (n: number | undefined): n is number =>
+    n !== undefined && n > 0 && n <= spec.maxUnits && Number.isInteger(n * 2);
+
   const rows: Row[] = [];
   let skipped = 0;
+  let offScale = 0;
 
   for (const line of lines) {
-    const parsed = parseLine(line);
+    const parsed = spec.kind === "letter" ? parseLetterLine(line, spec) : parseNumberLine(line);
     if (parsed === "ungraded") skipped++;
+    else if (parsed === "offScale") offScale++;
     else if (parsed) rows.push(parsed);
   }
 
-  /* Vote for the units column. A believable value earns a point, and a value
-     that multiplies with the grade into another number on the row (the grade
-     points column) earns another. */
-  const keys = slotKeys(rows);
-  const scaleList = Object.values(scales);
+  const courses =
+    spec.kind === "letter"
+      ? pickLetterUnits(rows, spec, isUnits)
+      : pickNumberColumns(rows, spec, isUnits);
+
+  return { courses, skipped: skipped + rows.length - courses.length, offScale };
+}
+
+/**
+ * Letter rows: vote for the units column among the numbers either side of the
+ * grade. A believable value earns a point, and one that multiplies with the
+ * grade into another number on the row (the grade-points column) earns another.
+ */
+function pickLetterUnits(
+  rows: Row[],
+  spec: MarkSpec,
+  isUnits: (n: number | undefined) => n is number
+): TranscriptCourse[] {
+  /* Keys in tie-break order: nearest the grade first, before beats after. */
+  const depth = Math.max(0, ...rows.map((r) => Math.max(r.before.length, r.after.length)));
+  const keys: string[] = [];
+  for (let i = 0; i < depth; i++) keys.push(`b${i}`, `a${i}`);
+  const at = (row: Row, key: string) =>
+    (key[0] === "b" ? row.before : row.after)[Number(key.slice(1))];
+
   let best = keys[0];
   let bestScore = -1;
   for (const key of keys) {
     let score = 0;
     for (const row of rows) {
-      const v = valueAt(row, key);
-      if (v === undefined || !isUnits(v)) continue;
-      score++;
-      if (scaleList.some((s) => hasMatchingPoints(row, v, pointsOn(s, row.grade)))) score++;
+      const v = at(row, key);
+      if (!isUnits(v)) continue;
+      score += hasMatchingPoints(row, v, spec.pointsOf(row.grade)) ? 2 : 1;
     }
     if (score > bestScore) {
       best = key;
@@ -296,48 +348,58 @@ export function parseTranscript(
   }
 
   const courses: TranscriptCourse[] = [];
-  const matches: Record<string, number> = {};
   for (const row of rows) {
-    let units = best ? valueAt(row, best) : undefined;
-    if (units === undefined || !isUnits(units)) {
-      units = keys.map((k) => valueAt(row, k)).find((v) => v !== undefined && isUnits(v));
-    }
-    if (units === undefined) {
-      skipped++;
-      continue;
-    }
-
-    courses.push({ name: row.name, units, grade: row.grade });
-    for (const [key, scale] of Object.entries(scales)) {
-      if (hasMatchingPoints(row, units, pointsOn(scale, row.grade))) {
-        matches[key] = (matches[key] ?? 0) + 1;
-      }
-    }
+    const preferred = best ? at(row, best) : undefined;
+    const units = isUnits(preferred)
+      ? preferred
+      : keys.map((k) => at(row, k)).find(isUnits);
+    if (units !== undefined) courses.push({ name: row.name, units, grade: row.grade });
   }
-
-  return { courses, skipped, scale: detectScale(courses, matches, scales) };
+  return courses;
 }
 
 /**
- * An E grade, or a +/- grade, only fits a scale that has one. Failing that, a
- * grade-points column settles it: 3 units of A is 15 points on a 5.0 scale and
- * 12 on a 4.0 scale.
+ * Numeric rows have no letter to anchor on, so vote for a pair of columns,
+ * counted from the end of the row: one holding believable units and one
+ * holding a valid mark. Counting from the end keeps a number in the course
+ * title ("Physics 2") from shifting the columns.
  */
-function detectScale(
-  courses: TranscriptCourse[],
-  matches: Record<string, number>,
-  scales: Record<string, GradeScale>
-): string | null {
-  const has = (test: (grade: string) => boolean) => ({
-    printed: courses.some((c) => test(c.grade)),
-    scales: Object.keys(scales).filter((k) => scales[k].grades.some((g) => test(g.grade))),
-  });
-  const e = has((g) => g[0] === "E");
-  const signed = has((g) => g.length > 1);
-  if (e.printed && !signed.printed && e.scales.length === 1) return e.scales[0];
-  if (signed.printed && !e.printed && signed.scales.length === 1) return signed.scales[0];
+function pickNumberColumns(
+  rows: Row[],
+  spec: MarkSpec,
+  isUnits: (n: number | undefined) => n is number
+): TranscriptCourse[] {
+  const depth = Math.min(5, Math.max(0, ...rows.map((r) => r.before.length)));
+  const pairs: { u: number; m: number; score: number }[] = [];
+  const fits = (row: Row, u: number, m: number) =>
+    isUnits(row.before[u]) &&
+    row.before[m] !== undefined &&
+    spec.toGrade(String(row.before[m])) !== null;
 
-  const ranked = Object.entries(matches).sort((a, b) => b[1] - a[1]);
-  if (ranked.length === 0 || ranked[0][1] === ranked[1]?.[1]) return null;
-  return ranked[0][0];
+  for (let u = 0; u < depth; u++) {
+    for (let m = 0; m < depth; m++) {
+      if (u === m) continue;
+      /* Ties: credits usually sit left of the mark, and a mark that couldn't
+         pass for units (92, or 1.3) beats a grade-points column (4.0). */
+      let score = u > m ? 0.01 : 0;
+      for (const row of rows) {
+        if (!fits(row, u, m)) continue;
+        score += isUnits(row.before[m]) ? 1 : 1.001;
+      }
+      pairs.push({ u, m, score });
+    }
+  }
+  pairs.sort((a, b) => b.score - a.score);
+
+  const courses: TranscriptCourse[] = [];
+  for (const row of rows) {
+    const pair = pairs.find((p) => fits(row, p.u, p.m));
+    if (!pair) continue;
+    courses.push({
+      name: row.name,
+      units: row.before[pair.u],
+      grade: spec.toGrade(String(row.before[pair.m]))!,
+    });
+  }
+  return courses;
 }

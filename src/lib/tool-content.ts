@@ -316,8 +316,8 @@ export const TOOL_CONTENT: Record<string, ToolContent> = {
       ],
   },
   "gpa-calculator": {
-    seoTitle: "GPA & CGPA Calculator (5.0 and 4.0 scale)",
-    seoDescription: "Calculate your semester GPA and cumulative CGPA on either the 5.0 or 4.0 scale, with class of degree. Upload your transcript or enter courses by hand. Free and private.",
+    seoTitle: "GPA & CGPA Calculator with US 4.0 Conversion",
+    seoDescription: "Calculate your GPA, CGPA or average mark on the Nigerian, US, UK, Indian, Chinese, German, Kenyan or Bangladeshi scale, with class of degree and a US 4.0 equivalent. Upload your transcript or enter courses by hand. Free and private.",
     about: [
         {
           heading: "How GPA is calculated",
@@ -327,11 +327,19 @@ export const TOOL_CONTENT: Record<string, ToolContent> = {
           heading: "GPA versus CGPA",
           body: "GPA covers one semester. CGPA covers everything so far. To get CGPA here, enter your previous GPA and the total units it was earned over, and this tool weights the two together properly rather than just averaging them.",
         },
+        {
+          heading: "Converting to the US 4.0 scale",
+          body: "Choose your country and grading scale, and the result shows both your average on that scale and an approximate US 4.0 equivalent. Each grade is converted course by course and then weighted by units, the same way US universities work out a GPA. Open the conversion table under the result to see exactly how each grade is counted.",
+        },
       ],
     faq: [
         {
           q: "Which scale should I choose?",
-          a: "Most Nigerian universities use the 5.0 scale where an A is worth 5 points. Many institutions elsewhere use 4.0. Check your student handbook — the grade boundaries matter as much as the scale.",
+          a: "Choose the country where you studied, then the scale your institution uses. Nigerian universities use the 5.0 scale and polytechnics the NBTE 4.0 scale; the UK and Kenya mark out of 100; China has several methods, so check which one your university uses. Your student handbook is the final word.",
+        },
+        {
+          q: "Is the US 4.0 equivalent official?",
+          a: "No. There is no official conversion between countries, and universities and credential evaluators such as WES each use their own tables. Treat the US figure as a guide, and use the evaluation your target university asks for when you apply.",
         },
         {
           q: "Why is my CGPA different from my school portal?",
@@ -339,11 +347,11 @@ export const TOOL_CONTENT: Record<string, ToolContent> = {
         },
         {
           q: "Can I upload my transcript?",
-          a: "Yes. Upload a PDF, a photo or a screenshot, or paste the results table from your student portal. The tool picks out each course code, its units and its grade, and fills in the rows for you to check. Everything is read in your browser, so the transcript is never uploaded.",
+          a: "Yes. Choose your country and grading scale first, then upload a PDF, a photo or a screenshot, or paste the results table from your student portal. The tool picks out each course, its units and its grade or mark, and fills in the rows for you to check. Everything is read in your browser, so the transcript is never uploaded.",
         },
         {
           q: "Why were some of my courses missed or misread?",
-          a: "A row is only read when it has a course code, credit units and a letter grade, so pass/fail and withdrawn courses are left out. Photos and scanned PDFs go through text recognition, which can mistake characters, so a text PDF downloaded from your portal gives the best result. Always compare the rows with your transcript.",
+          a: "A row is only read when it has credit units and a grade or mark on the scale you chose, so pass/fail and withdrawn courses are left out, and so are grades from a different scale. Photos and scanned PDFs go through text recognition, which can mistake characters, so a text PDF downloaded from your portal gives the best result. Transcripts printed in Chinese or other non-Latin scripts can't be read yet. Always compare the rows with your transcript.",
         },
       ],
   },
